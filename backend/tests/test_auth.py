@@ -89,3 +89,80 @@ def test_forgot_password_message(auth_client: TestClient):
     res = auth_client.post("/auth/forgot-password")
     assert res.status_code == 200
     assert "facilitator" in res.json()["message"].lower()
+
+
+@pytest.mark.parametrize("login_as", ["9123456780", "+91 91234 56780", "919123456780"])
+def test_login_works_with_or_without_country_code(auth_client: TestClient, login_as):
+    reg = auth_client.post(
+        "/auth/register",
+        json={
+            "name": "Phone User",
+            "email": "phone@example.com",
+            "mobile": "+91 91234 56780",
+            "password": "secret1",
+        },
+    )
+    assert reg.status_code == 201
+    res = auth_client.post(
+        "/auth/login", json={"identifier": login_as, "password": "secret1"}
+    )
+    assert res.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        "",
+        "change-me-in-production-use-long-random-string",
+        "change-me-use-long-random-string",
+        "change-me-for-demo-only",
+    ],
+)
+def test_public_or_missing_secret_is_replaced(monkeypatch, tmp_path, value):
+    from api import auth_routes
+
+    monkeypatch.setenv("AUTH_DB_PATH", str(tmp_path / "users.sqlite"))
+
+    if value is None:
+        monkeypatch.delenv("AUTH_SECRET", raising=False)
+    else:
+        monkeypatch.setenv("AUTH_SECRET", value)
+    secret = auth_routes._load_auth_secret()
+    assert len(secret) == 64
+    assert secret != value
+    assert auth_routes._load_auth_secret() == secret  # same for every worker
+
+
+def test_real_secret_is_kept(monkeypatch):
+    from api import auth_routes
+
+    monkeypatch.setenv("AUTH_SECRET", "a-real-private-secret")
+    assert auth_routes._load_auth_secret() == "a-real-private-secret"
+
+
+def test_account_stored_with_country_code_still_works(auth_client: TestClient):
+    from api.auth_store import get_auth_store
+
+    store = get_auth_store()
+    with store._connect() as conn:
+        conn.execute(
+            "INSERT INTO users (id, name, email, mobile_digits, password_hash) "
+            "VALUES ('old', 'Old', 'old@example.com', '919000000001', ?)",
+            (store.hash_password("secret1"),),
+        )
+    for identifier in ("9000000001", "+91 90000 00001", "old@example.com"):
+        res = auth_client.post(
+            "/auth/login", json={"identifier": identifier, "password": "secret1"}
+        )
+        assert res.status_code == 200
+    dup = auth_client.post(
+        "/auth/register",
+        json={
+            "name": "Dup",
+            "email": "dup@example.com",
+            "mobile": "9000000001",
+            "password": "secret1",
+        },
+    )
+    assert dup.status_code == 400

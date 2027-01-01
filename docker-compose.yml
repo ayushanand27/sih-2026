@@ -29,7 +29,7 @@ services:
       DATA_DIR: /data
       BM25_INDEX_PATH: indexes/bm25.pkl
       CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
-      AUTH_SECRET: change-me-for-demo-only
+      AUTH_SECRET: ${AUTH_SECRET:-}
       DEMO_LOGIN_PHONE: "9876543210"
       DEMO_LOGIN_PASSWORD: demo123
       # Add GROQ_API_KEY (and optional Bhashini/Sarvam keys) via a local .env file — never commit secrets.

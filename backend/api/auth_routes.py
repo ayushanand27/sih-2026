@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import os
+import secrets
+import tempfile
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Annotated
 
 import jwt
@@ -17,7 +21,45 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 _bearer = HTTPBearer(auto_error=False)
 
-AUTH_SECRET = os.getenv("AUTH_SECRET", "change-me-in-production-use-long-random-string")
+# Values published in this repo. Anyone can read them, so a token signed with
+# one of them can be forged.
+_PUBLIC_SECRETS = {
+    "change-me-in-production-use-long-random-string",
+    "change-me-use-long-random-string",
+    "change-me-for-demo-only",
+}
+
+
+def _load_auth_secret() -> str:
+    secret = os.getenv("AUTH_SECRET", "").strip()
+    if secret and secret not in _PUBLIC_SECRETS:
+        return secret
+    logging.getLogger(__name__).warning(
+        "AUTH_SECRET is unset or a public placeholder; using a generated one "
+        "stored next to the user database. Set your own value in production."
+    )
+    return _stored_secret()
+
+
+def _stored_secret() -> str:
+    """One random secret shared by all workers and kept across restarts."""
+    db = Path(os.getenv("AUTH_DB_PATH", str(Path("data") / "auth_users.sqlite")))
+    path = db.resolve().parent / "auth_secret.key"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        fd, tmp = tempfile.mkstemp(dir=path.parent)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(secrets.token_hex(32))
+        try:
+            os.link(tmp, path)  # atomic; the first worker wins
+        except FileExistsError:
+            pass
+        finally:
+            os.unlink(tmp)
+    return path.read_text().strip()
+
+
+AUTH_SECRET = _load_auth_secret()
 TOKEN_TTL_HOURS = int(os.getenv("AUTH_TOKEN_TTL_HOURS", "168"))
 
 

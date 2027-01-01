@@ -460,6 +460,10 @@ You can also sign up with a new email/mobile. **Continue to Chat** and
 and the `DEMO_LOGIN_*` variables in `backend/env.example.txt` (copy to
 `.env` locally — never commit).
 
+If `AUTH_SECRET` is unset or still a placeholder from this repo, the backend
+generates a random one and saves it next to the user database
+(`data/auth_secret.key`, not committed). Set your own value in production.
+
 ### Run with Docker
 
 From this directory (`iam/sih-2026`):

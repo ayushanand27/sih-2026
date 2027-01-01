@@ -9,6 +9,7 @@ DEMO_LOGIN_PHONE / DEMO_LOGIN_PASSWORD on first open.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import os
 import re
 import sqlite3
@@ -25,8 +26,11 @@ def _normalize_email(value: str) -> str:
 
 
 def normalize_phone_digits(value: str) -> str:
-    """Digits only — strips country codes and formatting."""
-    return re.sub(r"\D", "", value.strip())
+    """Digits only — strips formatting and the Indian country code."""
+    digits = re.sub(r"\D", "", value.strip())
+    if len(digits) == 12 and digits.startswith("91"):
+        return digits[2:]
+    return digits
 
 
 def normalize_login_identifier(identifier: str) -> tuple[str, str]:
@@ -38,6 +42,11 @@ def normalize_login_identifier(identifier: str) -> tuple[str, str]:
     if "@" in raw:
         return "email", _normalize_email(raw)
     return "phone", normalize_phone_digits(raw)
+
+
+def _phone_forms(digits: str) -> tuple[str, str]:
+    """Accounts created earlier may be stored with the 91 prefix."""
+    return digits, f"91{digits}"
 
 
 @dataclass(frozen=True)
@@ -101,7 +110,7 @@ class AuthStore:
         actual = hashlib.pbkdf2_hmac(
             "sha256", password.encode("utf-8"), salt, iterations
         )
-        return actual == expected
+        return hmac.compare_digest(actual, expected)
 
     def _seed_demo_user(self) -> None:
         demo_phone = normalize_phone_digits(os.getenv("DEMO_LOGIN_PHONE", "9876543210"))
@@ -149,6 +158,13 @@ class AuthStore:
         password_hash = self.hash_password(password)
         with self._lock, self._connect() as conn:
             try:
+                if conn.execute(
+                    "SELECT 1 FROM users WHERE mobile_digits IN (?, ?)",
+                    _phone_forms(mobile_digits),
+                ).fetchone():
+                    raise ValueError(
+                        "An account with that email or mobile already exists."
+                    )
                 conn.execute(
                     """
                     INSERT INTO users (id, name, email, mobile_digits, password_hash)
@@ -173,25 +189,24 @@ class AuthStore:
         kind, normalized = normalize_login_identifier(identifier)
         with self._lock, self._connect() as conn:
             if kind == "email":
-                row = conn.execute(
+                rows = conn.execute(
                     "SELECT * FROM users WHERE email = ?", (normalized,)
-                ).fetchone()
+                ).fetchall()
             else:
-                row = conn.execute(
-                    "SELECT * FROM users WHERE mobile_digits = ?", (normalized,)
-                ).fetchone()
-            if row is None:
-                return None
-            user = StoredUser(
-                id=row["id"],
-                name=row["name"],
-                email=row["email"],
-                mobile_digits=row["mobile_digits"],
-                password_hash=row["password_hash"],
-            )
-        if not self.verify_password(password, user.password_hash):
-            return None
-        return user
+                rows = conn.execute(
+                    "SELECT * FROM users WHERE mobile_digits IN (?, ?)",
+                    _phone_forms(normalized),
+                ).fetchall()
+        for row in rows:
+            if self.verify_password(password, row["password_hash"]):
+                return StoredUser(
+                    id=row["id"],
+                    name=row["name"],
+                    email=row["email"],
+                    mobile_digits=row["mobile_digits"],
+                    password_hash=row["password_hash"],
+                )
+        return None
 
     def get_by_id(self, user_id: str) -> StoredUser | None:
         with self._lock, self._connect() as conn:

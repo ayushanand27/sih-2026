@@ -39,6 +39,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import hmac
 import io
 import json
 import logging
@@ -1000,7 +1001,9 @@ async def query_stream(req: QueryRequest):
     },
 )
 async def ingest(req: IngestRequest, x_admin_token: str | None = Header(default=None)):
-    if ADMIN_TOKEN and x_admin_token != ADMIN_TOKEN:
+    if ADMIN_TOKEN and not hmac.compare_digest(
+        (x_admin_token or "").encode(), ADMIN_TOKEN.encode()
+    ):
         raise HTTPException(status_code=401, detail="Invalid or missing admin token.")
 
     try:
